@@ -113,10 +113,15 @@ Alle opdrachten op een rij staan in de [cheatsheet](CHEATSHEET.md).
   eerst `KOBOSYNC_UPLOAD_PASSWORD` in `.env`. Zonder wachtwoord staat uploaden uit.
 - **Statistieken:** open `http://<ip>:8085/kobo/<token>/statistieken`. Je ziet per jaar hoeveel
   boeken je hebt uitgelezen, je leestijd per maand en hoe je ervoor staat met je jaardoel.
-  De leestijd telt vanaf deze versie. Kobo-aankopen tellen niet mee.
+  De leestijd telt vanaf deze versie, ook de tijd die je in de Android-app leest. Kobo-aankopen tellen niet mee.
 - **Overzicht:** open `http://<ip>:8085/kobo/<token>/status` in een browser. Je ziet
   per boek de status en hoe ver je bent, en wanneer elk toestel voor het laatst
   synchroniseerde.
+- **Status aanpassen:** kies op het overzicht in het keuzemenu achter een boek een andere status.
+  Boeken die je al las voordat je kobosync gebruikte, zet je zo op Uitgelezen. Kies je Uitgelezen,
+  dan kun je de datum invullen waarop je het las, zodat het in de goede maand van de statistieken
+  komt. Kies je Ongelezen, dan wordt ook de leespositie gewist. De Kobo's en de app nemen de
+  wijziging over bij hun volgende synchronisatie.
 
 ## Wat kobosync aan je boeken verbetert
 
@@ -131,7 +136,11 @@ met plaatjes, en boeken met DRM worden niet aangepast.
   collectie "Thrillers". Submappen worden "Thrillers / Noors". Boeken direct in de
   bibliotheekmap komen in geen collectie. Je beheert deze collecties via de mappen:
   wijzig je er een op de Kobo, dan zet de volgende synchronisatie hem terug.
-  Collecties die je zelf op de Kobo maakt, blijven gewoon via Kobo werken.
+  Collecties die je zelf op de Kobo maakt, zoals "Te lezen", bewaart kobosync zelf. Je kunt er je
+  eigen boeken en boeken uit de Kobo-winkel in zetten, en ze zijn op al je toestellen hetzelfde.
+  Heeft een map dezelfde naam als zo'n collectie, dan neemt de map hem over. Collecties die al
+  bij Kobo stonden voordat je kobosync gebruikte, blijven bij Kobo. Daar kun je geen eigen boeken
+  in zetten. Maak daarvoor een nieuwe collectie.
 - **Je eigen lettergrootte en marges werken overal.** Vaste maten die uitgevers in hun
   opmaak zetten, zoals `font-size: 14px`, worden omgezet naar relatieve maten. Dan
   reageren alle pagina's op de instellingen van je Kobo.

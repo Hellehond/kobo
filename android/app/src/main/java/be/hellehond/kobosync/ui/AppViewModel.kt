@@ -97,6 +97,14 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    fun setStatus(book: Book, status: String) {
+        viewModelScope.launch {
+            if (!library.setStatus(book.id, status)) {
+                message = "De status staat op deze telefoon en gaat mee bij de volgende synchronisatie."
+            }
+        }
+    }
+
     fun removeDownload(book: Book) {
         viewModelScope.launch { library.removeDownload(book.id) }
     }

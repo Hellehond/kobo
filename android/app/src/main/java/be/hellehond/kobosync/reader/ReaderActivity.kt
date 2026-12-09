@@ -23,6 +23,7 @@ import androidx.lifecycle.repeatOnLifecycle
 import be.hellehond.kobosync.App
 import be.hellehond.kobosync.R
 import be.hellehond.kobosync.data.ReaderPrefs
+import be.hellehond.kobosync.data.ReadingClock
 import be.hellehond.kobosync.data.ReadingPosition
 import be.hellehond.kobosync.data.Status
 import be.hellehond.kobosync.ui.KobosyncTheme
@@ -54,6 +55,7 @@ class ReaderActivity : AppCompatActivity() {
     private var publication: Publication? = null
     private var navigator: EpubNavigatorFragment? = null
     private var pushJob: Job? = null
+    private val clock = ReadingClock()
 
     /** The position the reader last showed or was sent to; changes from it are the user's. */
     private var baseline: Pair<String, Double?>? = null
@@ -166,6 +168,7 @@ class ReaderActivity : AppCompatActivity() {
     }
 
     private suspend fun onLocator(nav: EpubNavigatorFragment, locator: Locator) {
+        clock.touch(System.currentTimeMillis())
         val total = locator.locations.totalProgression
         percent = total?.let { Math.round(it * 100).toInt() }
         chapter = locator.title ?: ""
@@ -199,6 +202,7 @@ class ReaderActivity : AppCompatActivity() {
             timesStarted = maxOf(1, old?.timesStarted ?: 0),
         )
         app.library.setPosition(bookId, position)
+        app.library.addReadingMinutes(bookId, clock.takeMinutes())
         // Send it once the reader has settled on a page for a moment.
         pushJob?.cancel()
         pushJob = app.scope.launch {
@@ -209,6 +213,7 @@ class ReaderActivity : AppCompatActivity() {
 
     override fun onResume() {
         super.onResume()
+        clock.touch(System.currentTimeMillis())
         if (firstResume) {
             firstResume = false
             return
@@ -231,8 +236,13 @@ class ReaderActivity : AppCompatActivity() {
 
     override fun onPause() {
         super.onPause()
+        clock.pause(System.currentTimeMillis())
+        val minutes = clock.takeMinutes(roundUp = true)
         pushJob?.cancel()
-        app.scope.launch { app.library.pushPosition(bookId) }
+        app.scope.launch {
+            app.library.addReadingMinutes(bookId, minutes)
+            app.library.pushPosition(bookId)
+        }
     }
 
     fun goTo(link: Link) {

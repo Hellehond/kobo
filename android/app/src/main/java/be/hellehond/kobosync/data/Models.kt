@@ -39,6 +39,8 @@ data class ReadingPosition(
     /** Changed on this device and not yet sent to the server. */
     val dirty: Boolean = false,
     val timesStarted: Int = 0,
+    /** Total reading time in minutes, as the server last told us. */
+    val spentMinutes: Int? = null,
 ) {
     val hasKoboSpan: Boolean get() = type == "KoboSpan" && !source.isNullOrBlank() && !value.isNullOrBlank()
 }
@@ -51,6 +53,8 @@ data class LibraryData(
     /** Book id -> Book.modified of the file that is on this device. */
     val downloaded: Map<String, String> = emptyMap(),
     val lastSync: Long = 0,
+    /** Book id -> minutes read on this device that the server has not been told yet. */
+    val pendingMinutes: Map<String, Int> = emptyMap(),
 )
 
 /**
@@ -59,3 +63,19 @@ data class LibraryData(
  */
 fun mergePosition(local: ReadingPosition?, remote: ReadingPosition): ReadingPosition =
     if (local != null && local.dirty && local.modified >= remote.modified) local else remote.copy(dirty = false)
+
+/**
+ * The position after the reader sets the status by hand. Unread forgets the
+ * place in the book, as "mark as unread" does on a Kobo; finished counts as read to the end.
+ */
+fun positionWithStatus(current: ReadingPosition?, status: String, nowMillis: Long): ReadingPosition {
+    val base = current ?: ReadingPosition()
+    return when (status) {
+        Status.UNREAD -> ReadingPosition(status = Status.UNREAD, modified = nowMillis, dirty = true)
+        Status.FINISHED -> base.copy(
+            status = status, progressPercent = 100.0, chapterPercent = 100.0,
+            timesStarted = maxOf(base.timesStarted, 1), modified = nowMillis, dirty = true,
+        )
+        else -> base.copy(status = status, timesStarted = maxOf(base.timesStarted, 1), modified = nowMillis, dirty = true)
+    }
+}
