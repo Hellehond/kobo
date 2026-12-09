@@ -39,6 +39,8 @@ data class ReadingPosition(
     /** Changed on this device and not yet sent to the server. */
     val dirty: Boolean = false,
     val timesStarted: Int = 0,
+    /** Total reading time in minutes, as the server last told us. */
+    val spentMinutes: Int? = null,
 ) {
     val hasKoboSpan: Boolean get() = type == "KoboSpan" && !source.isNullOrBlank() && !value.isNullOrBlank()
 }
@@ -51,6 +53,8 @@ data class LibraryData(
     /** Book id -> Book.modified of the file that is on this device. */
     val downloaded: Map<String, String> = emptyMap(),
     val lastSync: Long = 0,
+    /** Book id -> minutes read on this device that the server has not been told yet. */
+    val pendingMinutes: Map<String, Int> = emptyMap(),
 )
 
 /**

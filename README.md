@@ -113,7 +113,7 @@ Alle opdrachten op een rij staan in de [cheatsheet](CHEATSHEET.md).
   eerst `KOBOSYNC_UPLOAD_PASSWORD` in `.env`. Zonder wachtwoord staat uploaden uit.
 - **Statistieken:** open `http://<ip>:8085/kobo/<token>/statistieken`. Je ziet per jaar hoeveel
   boeken je hebt uitgelezen, je leestijd per maand en hoe je ervoor staat met je jaardoel.
-  De leestijd telt vanaf deze versie. Kobo-aankopen tellen niet mee.
+  De leestijd telt vanaf deze versie, ook de tijd die je in de Android-app leest. Kobo-aankopen tellen niet mee.
 - **Overzicht:** open `http://<ip>:8085/kobo/<token>/status` in een browser. Je ziet
   per boek de status en hoe ver je bent, en wanneer elk toestel voor het laatst
   synchroniseerde.

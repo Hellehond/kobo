@@ -81,8 +81,15 @@ class KoboApi(
         }
     }
 
-    fun putPosition(bookId: String, position: ReadingPosition) {
-        val body = positionPayload(bookId, position).toString().toRequestBody("application/json".toMediaType())
+    fun putPosition(bookId: String, position: ReadingPosition) = putState(bookId, position, null)
+
+    /**
+     * Sends a changed position, the total reading time, or both. A report
+     * without a position leaves the position on the server alone.
+     */
+    fun putState(bookId: String, position: ReadingPosition?, spentMinutes: Int?) {
+        val payload = statePayload(bookId, position, spentMinutes, position?.modified ?: System.currentTimeMillis())
+        val body = payload.toString().toRequestBody("application/json".toMediaType())
         client.newCall(request("/v1/library/$bookId/state").put(body).build()).execute().use { response ->
             if (!response.isSuccessful) throw ApiException(errorText(response.code), response.code)
         }
@@ -198,31 +205,44 @@ class KoboApi(
                 type = location?.str("Type"),
                 modified = parseTime(state.str("LastModified")),
                 timesStarted = (status?.get("TimesStartedReading") as? JsonPrimitive)?.intOrNull ?: 0,
+                spentMinutes = (state.obj("Statistics")?.get("SpentReadingMinutes") as? JsonPrimitive)?.intOrNull,
             )
         }
 
-        fun positionPayload(bookId: String, position: ReadingPosition): JsonObject {
-            val time = formatTime(position.modified)
+        fun positionPayload(bookId: String, position: ReadingPosition): JsonObject =
+            statePayload(bookId, position, null, position.modified)
+
+        /** The body of a state report: [position] and/or [spentMinutes], whichever is not null. */
+        fun statePayload(bookId: String, position: ReadingPosition?, spentMinutes: Int?, timeMillis: Long): JsonObject {
+            val time = formatTime(timeMillis)
             return buildJsonObject {
                 put("ReadingStates", buildJsonArray {
                     add(buildJsonObject {
                         put("EntitlementId", bookId)
                         put("LastModified", time)
-                        putJsonObject("StatusInfo") {
-                            put("LastModified", time)
-                            put("Status", position.status)
-                            put("TimesStartedReading", maxOf(position.timesStarted, if (position.status == Status.UNREAD) 0 else 1))
-                        }
-                        putJsonObject("CurrentBookmark") {
-                            put("LastModified", time)
-                            position.progressPercent?.let { put("ProgressPercent", Math.round(it)) }
-                            position.chapterPercent?.let { put("ContentSourceProgressPercent", Math.round(it)) }
-                            if (position.hasKoboSpan) {
-                                putJsonObject("Location") {
-                                    put("Value", position.value)
-                                    put("Type", position.type)
-                                    put("Source", position.source)
+                        if (position != null) {
+                            putJsonObject("StatusInfo") {
+                                put("LastModified", time)
+                                put("Status", position.status)
+                                put("TimesStartedReading", maxOf(position.timesStarted, if (position.status == Status.UNREAD) 0 else 1))
+                            }
+                            putJsonObject("CurrentBookmark") {
+                                put("LastModified", time)
+                                position.progressPercent?.let { put("ProgressPercent", Math.round(it)) }
+                                position.chapterPercent?.let { put("ContentSourceProgressPercent", Math.round(it)) }
+                                if (position.hasKoboSpan) {
+                                    putJsonObject("Location") {
+                                        put("Value", position.value)
+                                        put("Type", position.type)
+                                        put("Source", position.source)
+                                    }
                                 }
+                            }
+                        }
+                        if (spentMinutes != null) {
+                            putJsonObject("Statistics") {
+                                put("LastModified", time)
+                                put("SpentReadingMinutes", spentMinutes)
                             }
                         }
                     })

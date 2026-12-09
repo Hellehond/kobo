@@ -12,6 +12,9 @@ leest je eigen boeken en gaat verder op de zin waar je op je Kobo gebleven was, 
 - **Lezen:** tik op de rand of veeg om te bladeren, of gebruik de volumeknoppen. Tik in het midden
   voor de inhoudsopgave en de leesinstellingen: lettergrootte, lettertype, regelafstand, marges en
   een lichte, sepia of donkere achtergrond.
+- **Leestijd:** de app telt hoelang je leest en stuurt dat naar de server. De tijd komt bij de leestijd
+  van je Kobo's op, dus je totaal per boek klopt, en je ziet hem in de statistieken van kobosync. Een
+  pauze van meer dan drie minuten zonder pagina om te slaan telt niet mee.
 - **Status aanpassen:** houd een boek ingedrukt en kies Markeer als ongelezen, bezig of uitgelezen. De
   wijziging gaat meteen naar de server en komt zo ook op je Kobo's. Ongelezen wist de leespositie.
 - **Nieuwe versie van een boek:** verwerkt de server een boek opnieuw, dan haalt de app de nieuwe
@@ -22,7 +25,7 @@ leest je eigen boeken en gaat verder op de zin waar je op je Kobo gebleven was, 
 - **Alleen je eigen boeken.** Kobo-aankopen hebben DRM en openen alleen in de app van Kobo.
 - **De exacte zin werkt alleen met KEPUB.** De Docker-versie van kobosync stuurt elk boek als KEPUB.
   Zonder kepubify valt de app terug op het percentage, en dan kom je op ongeveer de goede pagina uit.
-- **Nog niet:** markeringen, notities, het woordenboek en leestijd in de statistieken.
+- **Nog niet:** markeringen, notities en het woordenboek.
 
 ## Installeren via Google Play
 

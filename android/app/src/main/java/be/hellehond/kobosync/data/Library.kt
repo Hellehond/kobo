@@ -15,6 +15,7 @@ fun applySync(data: LibraryData, items: List<SyncItem>): LibraryData {
     val books = data.books.toMutableMap()
     val positions = data.positions.toMutableMap()
     val downloaded = data.downloaded.toMutableMap()
+    val pending = data.pendingMinutes.toMutableMap()
     for (item in items) {
         when (item) {
             is SyncItem.BookChanged -> {
@@ -23,6 +24,7 @@ fun applySync(data: LibraryData, items: List<SyncItem>): LibraryData {
                     books.remove(id)
                     positions.remove(id)
                     downloaded.remove(id)
+                    pending.remove(id)
                 } else {
                     books[id] = item.book
                     item.position?.let { positions[id] = mergePosition(positions[id], it) }
@@ -32,7 +34,13 @@ fun applySync(data: LibraryData, items: List<SyncItem>): LibraryData {
                 if (item.bookId in books) positions[item.bookId] = mergePosition(positions[item.bookId], item.position)
         }
     }
-    return data.copy(books = books, positions = positions, downloaded = downloaded)
+    return data.copy(books = books, positions = positions, downloaded = downloaded, pendingMinutes = pending)
+}
+
+/** [pending] after [reported] minutes of a book were sent to the server. */
+fun minutesLeft(pending: Map<String, Int>, bookId: String, reported: Int): Map<String, Int> {
+    val left = (pending[bookId] ?: 0) - reported
+    return if (left > 0) pending + (bookId to left) else pending - bookId
 }
 
 /**
@@ -80,13 +88,18 @@ class Library(private val dir: File, private val apiProvider: () -> KoboApi?) {
                 data = applySync(data, page.items).copy(syncToken = page.token)
                 token = page.token
             } while (page.more && ++pages < 200)
-            for ((id, position) in data.positions.filterValues { it.dirty }) {
+            for (id in data.positions.filterValues { it.dirty }.keys + data.pendingMinutes.keys) {
                 if (id !in data.books) continue
+                val position = data.positions[id]?.takeIf { it.dirty }
+                val minutes = data.pendingMinutes[id] ?: 0
                 try {
-                    api.putPosition(id, position)
-                    data = data.copy(positions = data.positions + (id to position.copy(dirty = false)))
+                    val reported = send(api, id, position, minutes) ?: continue
+                    data = data.copy(
+                        positions = if (position != null) data.positions + (id to position.copy(dirty = false)) else data.positions,
+                        pendingMinutes = minutesLeft(data.pendingMinutes, id, reported),
+                    )
                 } catch (e: Exception) {
-                    // Stays dirty; the next sync tries again.
+                    // Stays unsent; the next sync tries again.
                 }
             }
             for (stale in booksDir.listFiles().orEmpty()) {
@@ -138,16 +151,54 @@ class Library(private val dir: File, private val apiProvider: () -> KoboApi?) {
         return pushPosition(bookId)
     }
 
-    /** Send a book's position to the server if it has unsent changes. */
+    /**
+     * Report a changed position and/or reading time to the server.
+     *
+     * The reading time goes as a new total: what the server knows now, which
+     * may have grown on a Kobo, plus [minutes]. Without the server's total
+     * the minutes wait. Returns the minutes reported, or null when there was
+     * nothing that could be sent. Throws when the server cannot be reached.
+     */
+    private fun send(api: KoboApi, bookId: String, position: ReadingPosition?, minutes: Int): Int? {
+        var total: Int? = null
+        if (minutes > 0) {
+            val remote = try {
+                api.getPosition(bookId)
+            } catch (e: Exception) {
+                null
+            }
+            if (remote != null) total = (remote.spentMinutes ?: 0) + minutes
+        }
+        if (position == null && total == null) return null
+        api.putState(bookId, position, total)
+        return if (total != null) minutes else 0
+    }
+
+    /** Note minutes read on this device; they are sent with the next push. */
+    suspend fun addReadingMinutes(bookId: String, minutes: Int) = withContext(Dispatchers.IO) {
+        if (minutes <= 0) return@withContext
+        mutex.withLock {
+            save(_data.value.let { it.copy(pendingMinutes = it.pendingMinutes + (bookId to ((it.pendingMinutes[bookId] ?: 0) + minutes))) })
+        }
+    }
+
+    /** Send a book's position and reading time to the server if they have unsent changes. */
     suspend fun pushPosition(bookId: String): Boolean = withContext(Dispatchers.IO) {
         val api = apiProvider() ?: return@withContext false
-        val position = _data.value.positions[bookId]?.takeIf { it.dirty } ?: return@withContext true
+        val position = _data.value.positions[bookId]?.takeIf { it.dirty }
+        val minutes = _data.value.pendingMinutes[bookId] ?: 0
+        if (position == null && minutes == 0) return@withContext true
         try {
-            api.putPosition(bookId, position)
+            val reported = send(api, bookId, position, minutes) ?: return@withContext false
             mutex.withLock {
+                val current = _data.value
+                var next = current
                 // Only clear the flag if nothing newer was recorded meanwhile.
-                val current = _data.value.positions[bookId]
-                if (current == position) save(_data.value.let { it.copy(positions = it.positions + (bookId to position.copy(dirty = false))) })
+                if (position != null && current.positions[bookId] == position) {
+                    next = next.copy(positions = next.positions + (bookId to position.copy(dirty = false)))
+                }
+                next = next.copy(pendingMinutes = minutesLeft(next.pendingMinutes, bookId, reported))
+                if (next != current) save(next)
             }
             true
         } catch (e: Exception) {
