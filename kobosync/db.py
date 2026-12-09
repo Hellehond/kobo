@@ -290,6 +290,10 @@ class Database:
         with closing(self._connect()) as con:
             return self._tag(con.execute("SELECT * FROM tags WHERE uuid = ?", (uuid,)).fetchone())
 
+    def tag_by_name(self, name: str) -> Optional[Dict[str, Any]]:
+        with closing(self._connect()) as con:
+            return self._tag(con.execute("SELECT * FROM tags WHERE name = ?", (name,)).fetchone())
+
     def insert_tag(self, uuid: str, name: str, items: List[str], source: str = "folder") -> None:
         ts = now()
         with closing(self._connect()) as con:
@@ -301,7 +305,7 @@ class Database:
         if "items" in fields:
             fields["items"] = json.dumps(fields["items"])
         fields["modified"] = now()
-        cols = [c for c in ("name", "items", "deleted", "created", "modified") if c in fields]
+        cols = [c for c in ("name", "source", "items", "deleted", "created", "modified") if c in fields]
         sql = "UPDATE tags SET {} WHERE id = ?".format(", ".join(f"{c} = ?" for c in cols))
         with closing(self._connect()) as con:
             con.execute(sql, [fields[c] for c in cols] + [tag_id])

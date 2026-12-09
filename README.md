@@ -131,7 +131,11 @@ met plaatjes, en boeken met DRM worden niet aangepast.
   collectie "Thrillers". Submappen worden "Thrillers / Noors". Boeken direct in de
   bibliotheekmap komen in geen collectie. Je beheert deze collecties via de mappen:
   wijzig je er een op de Kobo, dan zet de volgende synchronisatie hem terug.
-  Collecties die je zelf op de Kobo maakt, blijven gewoon via Kobo werken.
+  Collecties die je zelf op de Kobo maakt, zoals "Te lezen", bewaart kobosync zelf. Je kunt er je
+  eigen boeken en boeken uit de Kobo-winkel in zetten, en ze zijn op al je toestellen hetzelfde.
+  Heeft een map dezelfde naam als zo'n collectie, dan neemt de map hem over. Collecties die al
+  bij Kobo stonden voordat je kobosync gebruikte, blijven bij Kobo. Daar kun je geen eigen boeken
+  in zetten. Maak daarvoor een nieuwe collectie.
 - **Je eigen lettergrootte en marges werken overal.** Vaste maten die uitgevers in hun
   opmaak zetten, zoals `font-size: 14px`, worden omgezet naar relatieve maten. Dan
   reageren alle pagina's op de instellingen van je Kobo.

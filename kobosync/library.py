@@ -253,7 +253,11 @@ class Library:
         return COLLECTION_SEPARATOR.join(parts) if parts else None
 
     def reconcile_collections(self) -> None:
-        """Make the folder collections match the folders the (active) books are in."""
+        """Make the folder collections match the folders the (active) books are in.
+
+        Collections made on a device are left alone, except that books which
+        left the library are dropped from them, and that a folder with the same
+        name takes the collection over."""
         desired: Dict[str, list] = {}
         if self.cfg.folder_collections:
             for book in self.db.all_books(include_archived=False):
@@ -262,7 +266,7 @@ class Library:
                     desired.setdefault(name, []).append(book["uuid"])
         for items in desired.values():
             items.sort()
-        existing = {t["name"]: t for t in self.db.all_tags(source="folder")}
+        existing = {t["name"]: t for t in self.db.all_tags()}
         for name, items in desired.items():
             tag = existing.get(name)
             if tag is None:
@@ -270,10 +274,26 @@ class Library:
                 log.info("Collection '%s' created (%d book(s))", name, len(items))
             elif tag["deleted"]:
                 # The folder is back: offer it to the devices as a new collection again.
-                self.db.update_tag(tag["id"], items=items, deleted=0, created=time.time())
+                self.db.update_tag(tag["id"], items=items, deleted=0, created=time.time(), source="folder")
+            elif tag["source"] != "folder":
+                log.info("Collection '%s' made on a device is now managed by its folder", name)
+                self.db.update_tag(tag["id"], items=items, source="folder")
             elif tag["items"] != items:
                 self.db.update_tag(tag["id"], items=items)
         for name, tag in existing.items():
-            if name not in desired and not tag["deleted"]:
+            if tag["source"] == "folder" and name not in desired and not tag["deleted"]:
                 self.db.update_tag(tag["id"], items=[], deleted=1)
                 log.info("Collection '%s' removed (folder is empty or gone)", name)
+        self._prune_device_collections()
+
+    def _prune_device_collections(self) -> None:
+        """Take books that left the library out of the collections made on devices."""
+        gone = {b["uuid"] for b in self.db.all_books() if b["archived"]}
+        if not gone:
+            return
+        for tag in self.db.all_tags(source="device"):
+            if tag["deleted"]:
+                continue
+            kept = [uuid for uuid in tag["items"] if uuid not in gone]
+            if kept != tag["items"]:
+                self.db.update_tag(tag["id"], items=kept)

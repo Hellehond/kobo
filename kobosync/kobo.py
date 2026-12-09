@@ -397,33 +397,124 @@ def library_delete(book_uuid):
 # Folder collections are managed through the library folders.  When a device
 # renames, empties or deletes one, the request is acknowledged and the
 # collection is re-sent on the next sync, so all devices stay in line with the
-# folders.  Requests about any other collection go to the Kobo store.
+# folders.
+#
+# Collections made on a device ("source" = device) are kept here, with any
+# book in them: our own, or one from the Kobo store.  That is the only way to
+# get our own books into them, because the store does not know those books.
+# Requests about collections we do not know, made before kobosync or by the
+# store itself, go to the Kobo store.
 
-def _folder_tag_or_store(tag_id: str):
+def _tag_for_change(tag_id: str):
+    """(tag, None) for a collection we keep, (None, response) for the store's."""
     tag = ctx().db.tag_by_uuid(tag_id)
-    if tag is None or tag["source"] != "folder":
+    if tag is None:
         return None, store.redirect_or_proxy(ctx().cfg)
-    if tag["deleted"]:
-        # The folder is gone and the device is cleaning up: nothing to re-send.
-        return tag, None
-    ctx().db.update_tag(tag["id"])  # bump: re-send the folder's version
-    log.info("Device %s tried to change folder collection '%s'; it will be restored on the next sync",
-             request.headers.get("X-Kobo-DeviceId", "?"), tag["name"])
     return tag, None
+
+
+def _folder_tag_restored(tag: Dict[str, Any]) -> None:
+    if not tag["deleted"]:
+        # Put the folder's version back on the next sync.
+        ctx().db.update_tag(tag["id"])
+        log.info("Device %s tried to change folder collection '%s'; it will be restored on the next sync",
+                 request.headers.get("X-Kobo-DeviceId", "?"), tag["name"])
+
+
+def _payload_items() -> List[str]:
+    """The book ids in the body of a collection request, in order and without repeats."""
+    payload = request.get_json(force=True, silent=True) or {}
+    found: List[str] = []
+    for item in payload.get("Items") or []:
+        revision = item.get("RevisionId") if isinstance(item, dict) else None
+        if isinstance(revision, str) and revision and revision not in found:
+            found.append(revision)
+    return found
+
+
+@bp.route("/v1/library/tags", methods=["POST"])
+def tag_create():
+    c = ctx()
+    payload = request.get_json(force=True, silent=True) or {}
+    name = str(payload.get("Name") or "").strip()
+    if not name:
+        abort(400, "Name missing")
+    items = _payload_items()
+    device = request.headers.get("X-Kobo-DeviceId", "?")
+    tag = c.db.tag_by_name(name)
+    if tag is None:
+        tag_id = str(uuidlib.uuid4())
+        c.db.insert_tag(tag_id, name, items, source="device")
+        log.info("Collection '%s' made on device %s (%d book(s))", name, device, len(items))
+    elif tag["deleted"]:
+        tag_id = tag["uuid"]
+        c.db.update_tag(tag["id"], items=items, deleted=0, created=now(), source="device")
+        log.info("Collection '%s' made again on device %s (%d book(s))", name, device, len(items))
+    elif tag["source"] == "folder":
+        tag_id = tag["uuid"]  # the folder decides what is in it
+        log.info("Device %s made collection '%s', which a folder already provides", device, name)
+    else:
+        tag_id = tag["uuid"]
+        merged = tag["items"] + [i for i in items if i not in tag["items"]]
+        if merged != tag["items"]:
+            c.db.update_tag(tag["id"], items=merged)
+    return make_response(jsonify(tag_id), 201)
 
 
 @bp.route("/v1/library/tags/<tag_id>", methods=["DELETE", "PUT"])
 def tag_change(tag_id):
-    tag, fallback = _folder_tag_or_store(tag_id)
-    return fallback if fallback is not None else ("", 200)
+    tag, fallback = _tag_for_change(tag_id)
+    if fallback is not None:
+        return fallback
+    if tag["source"] == "folder":
+        _folder_tag_restored(tag)
+        return "", 200
+    if tag["deleted"]:
+        return "", 200
+    if request.method == "DELETE":
+        ctx().db.update_tag(tag["id"], items=[], deleted=1)
+        log.info("Collection '%s' deleted on device %s", tag["name"], request.headers.get("X-Kobo-DeviceId", "?"))
+    else:
+        payload = request.get_json(force=True, silent=True) or {}
+        name = str(payload.get("Name") or "").strip()
+        other = ctx().db.tag_by_name(name) if name else None
+        if name and name != tag["name"] and (other is None or other["id"] == tag["id"]):
+            ctx().db.update_tag(tag["id"], name=name)
+        elif name and name != tag["name"]:
+            log.info("Collection '%s' not renamed to '%s': that name is taken", tag["name"], name)
+    return "", 200
 
 
 @bp.route("/v1/library/tags/<tag_id>/items", methods=["POST"])
 @bp.route("/v1/library/tags/<tag_id>/Items", methods=["POST"])
+def tag_items_add(tag_id):
+    tag, fallback = _tag_for_change(tag_id)
+    if fallback is not None:
+        return fallback
+    if tag["source"] == "folder":
+        _folder_tag_restored(tag)
+    elif not tag["deleted"]:
+        merged = tag["items"] + [i for i in _payload_items() if i not in tag["items"]]
+        if merged != tag["items"]:
+            ctx().db.update_tag(tag["id"], items=merged)
+    return "", 201
+
+
 @bp.route("/v1/library/tags/<tag_id>/items/delete", methods=["POST"])
-def tag_items(tag_id):
-    tag, fallback = _folder_tag_or_store(tag_id)
-    return fallback if fallback is not None else ("", 201)
+@bp.route("/v1/library/tags/<tag_id>/Items/delete", methods=["POST"])
+def tag_items_delete(tag_id):
+    tag, fallback = _tag_for_change(tag_id)
+    if fallback is not None:
+        return fallback
+    if tag["source"] == "folder":
+        _folder_tag_restored(tag)
+        return "", 201
+    if not tag["deleted"]:
+        removed = set(_payload_items())
+        kept = [i for i in tag["items"] if i not in removed]
+        if kept != tag["items"]:
+            ctx().db.update_tag(tag["id"], items=kept)
+    return "", 200
 
 
 @bp.route("/download/<int:book_id>/<fmt>")
