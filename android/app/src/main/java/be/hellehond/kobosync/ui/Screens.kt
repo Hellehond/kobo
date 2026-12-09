@@ -136,6 +136,7 @@ fun LibraryScreen(vm: AppViewModel, snackbar: SnackbarHostState, openReader: (Bo
     var filter by rememberSaveable { mutableStateOf(Filter.ALL) }
     var menu by remember { mutableStateOf(false) }
     var confirmDisconnect by remember { mutableStateOf(false) }
+    var confirmUnread by remember { mutableStateOf<Book?>(null) }
 
     val books = remember(data, filter) {
         data.books.values
@@ -208,12 +209,25 @@ fun LibraryScreen(vm: AppViewModel, snackbar: SnackbarHostState, openReader: (Bo
                                 progress = vm.downloads[book.id],
                                 onOpen = { vm.openBook(book, openReader) },
                                 onRemoveDownload = { vm.removeDownload(book) },
+                                onSetStatus = { status ->
+                                    if (status == Status.UNREAD) confirmUnread = book else vm.setStatus(book, status)
+                                },
                             )
                         }
                     }
                 }
             }
         }
+    }
+
+    confirmUnread?.let { book ->
+        AlertDialog(
+            onDismissRequest = { confirmUnread = null },
+            title = { Text("Als ongelezen markeren?") },
+            text = { Text("De leespositie van \"${book.title}\" wordt gewist, ook op je Kobo's.") },
+            confirmButton = { TextButton(onClick = { confirmUnread = null; vm.setStatus(book, Status.UNREAD) }) { Text("Doorgaan") } },
+            dismissButton = { TextButton(onClick = { confirmUnread = null }) { Text("Annuleren") } },
+        )
     }
 
     if (confirmDisconnect) {
@@ -237,9 +251,11 @@ private fun BookCard(
     progress: Float?,
     onOpen: () -> Unit,
     onRemoveDownload: () -> Unit,
+    onSetStatus: (String) -> Unit,
 ) {
     var menu by remember { mutableStateOf(false) }
-    Column(Modifier.combinedClickable(onClick = onOpen, onLongClick = { if (downloaded) menu = true })) {
+    val current = position?.status ?: Status.UNREAD
+    Column(Modifier.combinedClickable(onClick = onOpen, onLongClick = { menu = true })) {
         Box(
             Modifier.fillMaxWidth().aspectRatio(2f / 3f).clip(RoundedCornerShape(6.dp))
                 .background(MaterialTheme.colorScheme.surfaceVariant),
@@ -269,7 +285,16 @@ private fun BookCard(
                 }
             }
             DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
-                DropdownMenuItem(text = { Text("Download verwijderen") }, onClick = { menu = false; onRemoveDownload() })
+                listOf(
+                    Status.UNREAD to "Markeer als ongelezen",
+                    Status.READING to "Markeer als bezig",
+                    Status.FINISHED to "Markeer als uitgelezen",
+                ).filter { it.first != current }.forEach { (status, label) ->
+                    DropdownMenuItem(text = { Text(label) }, onClick = { menu = false; onSetStatus(status) })
+                }
+                if (downloaded) {
+                    DropdownMenuItem(text = { Text("Download verwijderen") }, onClick = { menu = false; onRemoveDownload() })
+                }
             }
         }
         val percent = position?.progressPercent

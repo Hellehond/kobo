@@ -11,10 +11,10 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
-from flask import render_template, request
+from flask import abort, redirect, render_template, request
 from jinja2 import DictLoader
 
-from . import epubfix, stats
+from . import epubfix, stats, status as book_status
 from .kobo import bp, ctx
 from .library import detect_format, file_hash
 
@@ -51,6 +51,9 @@ button{margin-top:1.1rem;padding:.6rem 1.2rem;border:0;border-radius:.35rem;back
 code{background:var(--bar);padding:.1rem .3rem;border-radius:.2rem}
 .msg{padding:.75rem 1rem;border-radius:.5rem;border:1px solid var(--line);background:var(--card);margin-bottom:.5rem}
 .msg.bad{border-color:var(--warn)}
+.inline{background:none;border:0;padding:0;display:flex;gap:.3rem;align-items:center;flex-wrap:wrap}
+.inline select,.inline input{width:auto;padding:.25rem .35rem;font-size:.9rem}
+.inline button{margin:0;padding:.3rem .7rem;font-size:.9rem}
 .mbar{background:var(--accent);height:.5rem;border-radius:.25rem;margin:.35rem 0 .1rem}
 @media (max-width:600px){nav{gap:.9rem}nav strong{width:100%}table{font-size:.9rem}th,td{padding:.4rem .3rem}.hide-sm{display:none}.card .big{font-size:1.5rem}}
 </style></head><body><main>
@@ -71,12 +74,26 @@ code{background:var(--bar);padding:.1rem .3rem;border-radius:.2rem}
 {% else %}<p class="muted">Nog geen toestel heeft contact gemaakt.</p>{% endif %}
 <h2>Boeken</h2>
 {% if books %}<div class="wrap"><table><tr><th>Titel</th><th>Status</th><th>Voortgang</th><th>Laatst gelezen</th></tr>
-{% for b in books %}<tr>
+{% for b in books %}<tr id="boek-{{ b.id }}">
 <td>{{ b.title }}<br><span class="muted small">{{ b.authors|join(', ') }}{% if b.collection %} &middot; {{ b.collection }}{% endif %}{% if b.archived %} &middot; gearchiveerd ({{ b.archived_reason }}){% endif %}</span></td>
-<td>{{ status_names.get(b.status, b.status) }}</td>
+<td>{% if b.archived %}{{ status_names.get(b.status, b.status) }}{% else %}<form class="inline" method="post" action="{{ base }}/boek/{{ b.id }}/status">
+<select name="status" aria-label="Status van {{ b.title }}" data-was="{{ b.status }}" onchange="kobosyncStatus(this)">
+{% for key, name in status_names.items() %}<option value="{{ key }}" {{ 'selected' if key == b.status }}>{{ name }}</option>{% endfor %}</select>
+<span class="when" hidden><input type="date" name="datum" max="{{ today }}" title="Uitgelezen op (leeg is vandaag)"><button type="submit">Opslaan</button></span>
+<noscript><button type="submit">Opslaan</button></noscript></form>{% endif %}</td>
 <td>{% if b.progress_percent is not none %}<div class="bar"><i style="width:{{ b.progress_percent }}%"></i></div><span class="small">{{ '%.0f'|format(b.progress_percent) }}%</span>{% else %}<span class="muted">-</span>{% endif %}</td>
 <td>{{ fmt(b.state_modified) if b.progress_percent is not none else '-' }}</td></tr>{% endfor %}</table></div>
 {% else %}<p class="muted">Nog geen boeken. Zet EPUB- of KEPUB-bestanden in de bibliotheekmap of gebruik <a href="{{ base }}/upload">Uploaden</a>.</p>{% endif %}
+<p class="muted small">Pas de status van een boek aan met het keuzemenu. Kies je Uitgelezen, dan kun je de datum invullen waarop je het uitlas. Dat telt mee in de statistieken. Kies je Ongelezen, dan wordt ook de leespositie gewist. De Kobo's en de app nemen de wijziging over bij hun volgende synchronisatie.</p>
+<script>
+function kobosyncStatus(select){
+  var form=select.form,when=form.querySelector('.when');
+  if(select.value==='Finished'){when.hidden=false;return;}
+  when.hidden=true;
+  if(select.value==='ReadyToRead'&&!confirm('De leespositie van dit boek wordt gewist. Doorgaan?')){select.value=select.dataset.was;return;}
+  form.submit();
+}
+</script>
 {% endblock %}""",
 
     "stats.html": """{% extends "base.html" %}{% block title %}Statistieken &middot; kobosync{% endblock %}{% block body %}
@@ -161,8 +178,28 @@ def status_page():
     for book in books:
         name = c.library.collection_name(book["path"])
         book["collection"] = name
+    today = datetime.now(stats.zone(c.cfg.timezone)).strftime("%Y-%m-%d")
     return render_template("status.html", page="status", base=_base(), books=books, devices=c.db.devices(),
-                           fmt=_fmt_factory(), status_names=STATUS_NAMES)
+                           fmt=_fmt_factory(), status_names=STATUS_NAMES, today=today)
+
+
+@bp.route("/boek/<int:book_id>/status", methods=["POST"])
+def change_status(book_id):
+    c = ctx()
+    book = c.db.book_by_id(book_id)
+    status = request.form.get("status", "")
+    if book is None or book["archived"] or status not in STATUS_NAMES:
+        abort(400)
+    when = None
+    if status == "Finished" and request.form.get("datum"):
+        try:
+            day = datetime.strptime(request.form["datum"], "%Y-%m-%d")
+        except ValueError:
+            abort(400)
+        when = day.replace(hour=12, tzinfo=stats.zone(c.cfg.timezone)).timestamp()
+    book_status.set_status(c.db, book, status, when)
+    log.info("Status of '%s' set to %s from the web", book["title"], status)
+    return redirect(f"{_base()}/status#boek-{book_id}", code=303)
 
 
 # --------------------------------------------------------------- statistics

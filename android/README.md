@@ -12,6 +12,8 @@ leest je eigen boeken en gaat verder op de zin waar je op je Kobo gebleven was, 
 - **Lezen:** tik op de rand of veeg om te bladeren, of gebruik de volumeknoppen. Tik in het midden
   voor de inhoudsopgave en de leesinstellingen: lettergrootte, lettertype, regelafstand, marges en
   een lichte, sepia of donkere achtergrond.
+- **Status aanpassen:** houd een boek ingedrukt en kies Markeer als ongelezen, bezig of uitgelezen. De
+  wijziging gaat meteen naar de server en komt zo ook op je Kobo's. Ongelezen wist de leespositie.
 - **Nieuwe versie van een boek:** verwerkt de server een boek opnieuw, dan haalt de app de nieuwe
   versie vanzelf op als je het opent.
 

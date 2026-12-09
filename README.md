@@ -117,6 +117,11 @@ Alle opdrachten op een rij staan in de [cheatsheet](CHEATSHEET.md).
 - **Overzicht:** open `http://<ip>:8085/kobo/<token>/status` in een browser. Je ziet
   per boek de status en hoe ver je bent, en wanneer elk toestel voor het laatst
   synchroniseerde.
+- **Status aanpassen:** kies op het overzicht in het keuzemenu achter een boek een andere status.
+  Boeken die je al las voordat je kobosync gebruikte, zet je zo op Uitgelezen. Kies je Uitgelezen,
+  dan kun je de datum invullen waarop je het las, zodat het in de goede maand van de statistieken
+  komt. Kies je Ongelezen, dan wordt ook de leespositie gewist. De Kobo's en de app nemen de
+  wijziging over bij hun volgende synchronisatie.
 
 ## Wat kobosync aan je boeken verbetert
 

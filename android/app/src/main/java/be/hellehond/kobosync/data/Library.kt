@@ -131,6 +131,13 @@ class Library(private val dir: File, private val apiProvider: () -> KoboApi?) {
         mutex.withLock { save(_data.value.let { it.copy(positions = it.positions + (bookId to position)) }) }
     }
 
+    /** Set the status of a book by hand and send it to the server. */
+    suspend fun setStatus(bookId: String, status: String): Boolean {
+        val current = _data.value.positions[bookId]
+        setPosition(bookId, positionWithStatus(current, status, System.currentTimeMillis()))
+        return pushPosition(bookId)
+    }
+
     /** Send a book's position to the server if it has unsent changes. */
     suspend fun pushPosition(bookId: String): Boolean = withContext(Dispatchers.IO) {
         val api = apiProvider() ?: return@withContext false
