@@ -55,13 +55,27 @@ def _pull_auth_token(endpoint, values):
     g.auth_token = (values or {}).pop("auth_token", "")
 
 
+# Requests that are logged anyway or too frequent to log one by one.
+_QUIET = ("/v1/library/sync", "/state", "/image.jpg", "/download/")
+
+
+def _short_path() -> str:
+    """The request path without the token."""
+    parts = request.path.split("/", 3)
+    return "/" + parts[3] if len(parts) > 3 else request.path
+
+
 @bp.before_request
 def _check_auth_token():
+    device = request.headers.get("X-Kobo-DeviceId", "?")
     if not hmac.compare_digest(g.get("auth_token", ""), ctx().cfg.auth_token):
+        log.warning("Refused %s %s from device %s: wrong token", request.method, _short_path(), device)
         abort(401)
     if "/v1/library/tags" in request.path:
-        log.info("Collection request from device %s: %s %s %s", request.headers.get("X-Kobo-DeviceId", "?"),
+        log.info("Collection request from device %s: %s %s %s", device,
                  request.method, request.path.split("/v1/", 1)[-1], request.get_data(as_text=True)[:500])
+    elif not any(part in request.path for part in _QUIET):
+        log.info("Request from device %s: %s %s", device, request.method, _short_path())
     device_id = request.headers.get("X-Kobo-DeviceId")
     if device_id:
         try:
@@ -194,11 +208,17 @@ def reading_state_response(book: Dict[str, Any], state: Dict[str, Any]) -> Dict[
     }
 
 
+def tag_items(tag: Dict[str, Any]) -> List[str]:
+    """The books in a collection: the folder's, then those added on a device."""
+    items = list(tag["items"])
+    return items + [i for i in tag.get("extra_items") or [] if i not in items]
+
+
 def tag_response(tag: Dict[str, Any]) -> Dict[str, Any]:
     return {
         "Created": to_kobo_timestamp(tag["created"]),
         "Id": tag["uuid"],
-        "Items": [{"RevisionId": uuid, "Type": "ProductRevisionTagItem"} for uuid in tag["items"]],
+        "Items": [{"RevisionId": uuid, "Type": "ProductRevisionTagItem"} for uuid in tag_items(tag)],
         "LastModified": to_kobo_timestamp(tag["modified"]),
         "Name": tag["name"],
         "Type": "UserTag",
@@ -219,7 +239,7 @@ def collection_results(token: SyncToken, new_token: SyncToken) -> List[Dict[str,
             kind = "ChangedTag" if device_knows_it else "NewTag"
             body = tag_response(tag)
         results.append({kind: {"Tag": body}})
-        log.info("Collection '%s' sent as %s with %d book(s)", tag["name"], kind, len(tag["items"]))
+        log.info("Collection '%s' sent as %s with %d book(s)", tag["name"], kind, len(tag_items(tag)))
     return results
 
 
@@ -394,10 +414,11 @@ def library_delete(book_uuid):
 
 # -------------------------------------------------------------- collections
 #
-# Folder collections are managed through the library folders.  When a device
-# renames, empties or deletes one, the request is acknowledged and the
-# collection is re-sent on the next sync, so all devices stay in line with the
-# folders.
+# Folder collections are managed through the library folders.  A device may
+# add books to one ("extra_items"); those stay.  When a device renames or
+# deletes one, or takes out a book that is in the folder, the request is
+# acknowledged and the collection is re-sent on the next sync, so all devices
+# stay in line with the folders.
 #
 # Collections made on a device ("source" = device) are kept here, with any
 # book in them: our own, or one from the Kobo store.  That is the only way to
@@ -418,6 +439,15 @@ def _folder_tag_restored(tag: Dict[str, Any]) -> None:
         # Put the folder's version back on the next sync.
         ctx().db.update_tag(tag["id"])
         log.info("Device %s tried to change folder collection '%s'; it will be restored on the next sync",
+                 request.headers.get("X-Kobo-DeviceId", "?"), tag["name"])
+
+
+def _add_to_folder_tag(tag: Dict[str, Any], items: List[str]) -> None:
+    """Books added on a device to a folder collection stay, next to the folder's."""
+    extra = tag["extra_items"] + [i for i in items if i not in tag["items"] and i not in tag["extra_items"]]
+    if extra != tag["extra_items"]:
+        ctx().db.update_tag(tag["id"], extra_items=extra)
+        log.info("%d book(s) added on device %s to folder collection '%s'", len(extra) - len(tag["extra_items"]),
                  request.headers.get("X-Kobo-DeviceId", "?"), tag["name"])
 
 
@@ -451,8 +481,9 @@ def tag_create():
         c.db.update_tag(tag["id"], items=items, deleted=0, created=now(), source="device")
         log.info("Collection '%s' made again on device %s (%d book(s))", name, device, len(items))
     elif tag["source"] == "folder":
-        tag_id = tag["uuid"]  # the folder decides what is in it
+        tag_id = tag["uuid"]
         log.info("Device %s made collection '%s', which a folder already provides", device, name)
+        _add_to_folder_tag(tag, items)
     else:
         tag_id = tag["uuid"]
         merged = tag["items"] + [i for i in items if i not in tag["items"]]
@@ -492,7 +523,8 @@ def tag_items_add(tag_id):
     if fallback is not None:
         return fallback
     if tag["source"] == "folder":
-        _folder_tag_restored(tag)
+        if not tag["deleted"]:
+            _add_to_folder_tag(tag, _payload_items())
     elif not tag["deleted"]:
         merged = tag["items"] + [i for i in _payload_items() if i not in tag["items"]]
         if merged != tag["items"]:
@@ -507,7 +539,14 @@ def tag_items_delete(tag_id):
     if fallback is not None:
         return fallback
     if tag["source"] == "folder":
-        _folder_tag_restored(tag)
+        if tag["deleted"]:
+            return "", 201
+        removed = set(_payload_items())
+        extra = [i for i in tag["extra_items"] if i not in removed]
+        if extra != tag["extra_items"]:
+            ctx().db.update_tag(tag["id"], extra_items=extra)
+        if removed & set(tag["items"]):
+            _folder_tag_restored(ctx().db.tag_by_uuid(tag["uuid"]))  # books of the folder go back in
         return "", 201
     if not tag["deleted"]:
         removed = set(_payload_items())
