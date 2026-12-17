@@ -134,8 +134,11 @@ met plaatjes, en boeken met DRM worden niet aangepast.
   Illustratoren en vertalers tellen niet meer als auteur.
 - **Mappen worden collecties.** Een boek in de map `Thrillers` komt op beide Kobo's in de
   collectie "Thrillers". Submappen worden "Thrillers / Noors". Boeken direct in de
-  bibliotheekmap komen in geen collectie. Je beheert deze collecties via de mappen:
-  wijzig je er een op de Kobo, dan zet de volgende synchronisatie hem terug.
+  bibliotheekmap komen in geen collectie. De map bepaalt welke boeken er altijd in staan.
+  Op de Kobo kun je er boeken aan toevoegen, ook boeken uit de Kobo-winkel. Die blijven erin
+  staan en komen ook op je andere toestellen. Haal je op de Kobo een boek uit de collectie dat in
+  de map staat, of hernoem of verwijder je de collectie, dan zet de volgende synchronisatie dat
+  terug. Verdwijnt de map, dan blijft de collectie bestaan met de boeken die je zelf toevoegde.
   Collecties die je zelf op de Kobo maakt, zoals "Te lezen", bewaart kobosync zelf. Je kunt er je
   eigen boeken en boeken uit de Kobo-winkel in zetten, en ze zijn op al je toestellen hetzelfde.
   Heeft een map dezelfde naam als zo'n collectie, dan neemt de map hem over. Collecties die al

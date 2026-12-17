@@ -135,7 +135,8 @@ def test_a_folder_that_takes_over_a_device_collection_name(server):
     items, token = sync(client, token)  # must not crash on the shared name
     kind, tag = tags_in(items)["Thrillers"]
     assert kind == "ChangedTag"
-    assert [i["RevisionId"] for i in tag["Items"]] == [uuid_of(app, "Thrillers/ander.epub")]
+    # The folder's book first; the one added on the device stays.
+    assert [i["RevisionId"] for i in tag["Items"]] == [uuid_of(app, "Thrillers/ander.epub"), uuid_of(app, "los.epub")]
 
 
 def test_unknown_collections_still_go_to_the_store(server):
@@ -144,3 +145,93 @@ def test_unknown_collections_still_go_to_the_store(server):
                         ("post", "tags/00000000-0000-0000-0000-000000000000/items")):
         resp = getattr(client, method)(f"/kobo/{TOKEN}/v1/library/{url}", json={"Name": "x"})
         assert resp.status_code in (200, 201) and resp.get_json() in ({}, None)
+
+
+# ------------------------------------------- books added to folder collections
+
+def folder_tag(client, token=None):
+    items, token = sync(client, token)
+    return tags_in(items)["Romans"][1], token
+
+
+def test_books_added_on_a_device_to_a_folder_collection_stay(server):
+    app, client, _ = server
+    romans, token = folder_tag(client)
+    tetris, los = uuid_of(app, "Romans/tetris.epub"), uuid_of(app, "los.epub")
+    resp = client.post(f"/kobo/{TOKEN}/v1/library/tags/{romans['Id']}/Items", json=items_payload(los, STORE_BOOK))
+    assert resp.status_code == 201
+    items, token = sync(client, token)
+    kind, tag = tags_in(items)["Romans"]
+    assert kind == "ChangedTag"
+    assert [i["RevisionId"] for i in tag["Items"]] == [tetris, los, STORE_BOOK]
+    assert sync(client, token)[0] == []
+
+
+def test_an_added_book_can_be_taken_out_again_but_a_folder_book_comes_back(server):
+    app, client, _ = server
+    romans, token = folder_tag(client)
+    tetris, los = uuid_of(app, "Romans/tetris.epub"), uuid_of(app, "los.epub")
+    client.post(f"/kobo/{TOKEN}/v1/library/tags/{romans['Id']}/items", json=items_payload(los))
+    _, token = sync(client, token)
+
+    client.post(f"/kobo/{TOKEN}/v1/library/tags/{romans['Id']}/items/delete", json=items_payload(los))
+    items, token = sync(client, token)
+    assert [i["RevisionId"] for i in tags_in(items)["Romans"][1]["Items"]] == [tetris]
+
+    client.post(f"/kobo/{TOKEN}/v1/library/tags/{romans['Id']}/items/delete", json=items_payload(tetris))
+    items, token = sync(client, token)
+    assert [i["RevisionId"] for i in tags_in(items)["Romans"][1]["Items"]] == [tetris]
+
+
+def test_added_books_survive_changes_to_the_folder(server):
+    app, client, library = server
+    romans, token = folder_tag(client)
+    los = uuid_of(app, "los.epub")
+    client.post(f"/kobo/{TOKEN}/v1/library/tags/{romans['Id']}/items", json=items_payload(los))
+    build_epub(library / "Romans" / "nieuw.epub", [("ch1", STORY + "<p>nieuw</p>")])
+    items, token = sync(client, token)
+    ids = [i["RevisionId"] for i in tags_in(items)["Romans"][1]["Items"]]
+    assert los in ids and len(ids) == 3
+
+
+def test_a_folder_that_goes_away_leaves_the_added_books_as_a_collection(server):
+    app, client, library = server
+    romans, token = folder_tag(client)
+    los = uuid_of(app, "los.epub")
+    client.post(f"/kobo/{TOKEN}/v1/library/tags/{romans['Id']}/items", json=items_payload(los))
+    (library / "Romans" / "tetris.epub").unlink()
+    items, token = sync(client, token)
+    kind, tag = tags_in(items)["Romans"]
+    assert kind == "ChangedTag" and [i["RevisionId"] for i in tag["Items"]] == [los]
+    assert app.extensions["kobosync"].db.tag_by_uuid(romans["Id"])["source"] == "device"
+
+
+def test_an_added_book_that_leaves_the_library_leaves_the_folder_collection(server):
+    app, client, library = server
+    romans, token = folder_tag(client)
+    tetris, los = uuid_of(app, "Romans/tetris.epub"), uuid_of(app, "los.epub")
+    client.post(f"/kobo/{TOKEN}/v1/library/tags/{romans['Id']}/items", json=items_payload(los))
+    _, token = sync(client, token)
+    (library / "los.epub").unlink()
+    items, token = sync(client, token)
+    assert [i["RevisionId"] for i in tags_in(items)["Romans"][1]["Items"]] == [tetris]
+
+
+def test_making_a_collection_with_a_folder_name_adds_the_books_to_it(server):
+    app, client, _ = server
+    romans, token = folder_tag(client)
+    los = uuid_of(app, "los.epub")
+    assert create_tag(client, "Romans", los) == romans["Id"]
+    items, _ = sync(client, token)
+    assert los in [i["RevisionId"] for i in tags_in(items)["Romans"][1]["Items"]]
+
+
+def test_requests_are_logged_without_the_token(server, caplog):
+    _, client, _ = server
+    caplog.set_level("INFO", logger="kobosync.kobo")
+    client.get(f"/kobo/{TOKEN}/v1/user/profile", headers={"X-Kobo-DeviceId": "dev"})
+    client.post("/kobo/verkeerd/v1/library/tags/x/items", headers={"X-Kobo-DeviceId": "dev"})
+    text = caplog.text
+    assert "GET /v1/user/profile" in text
+    assert "Refused POST /v1/library/tags/x/items from device dev: wrong token" in text
+    assert TOKEN not in text and "verkeerd" not in text

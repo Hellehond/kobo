@@ -140,6 +140,8 @@ class Database:
         ("books", "content_hash", "TEXT"),
         ("books", "start_source", "TEXT"),
         ("books", "start_value", "TEXT"),
+        # Books added on a device to a folder collection, on top of the folder's.
+        ("tags", "extra_items", "TEXT NOT NULL DEFAULT '[]'"),
     )
 
     def init_schema(self) -> None:
@@ -276,6 +278,7 @@ class Database:
             return None
         data = dict(row)
         data["items"] = json.loads(data["items"] or "[]")
+        data["extra_items"] = json.loads(data.get("extra_items") or "[]")
         return data
 
     def all_tags(self, source: Optional[str] = None) -> List[Dict[str, Any]]:
@@ -302,10 +305,11 @@ class Database:
 
     def update_tag(self, tag_id: int, **fields) -> None:
         fields = dict(fields)
-        if "items" in fields:
-            fields["items"] = json.dumps(fields["items"])
+        for key in ("items", "extra_items"):
+            if key in fields:
+                fields[key] = json.dumps(fields[key])
         fields["modified"] = now()
-        cols = [c for c in ("name", "source", "items", "deleted", "created", "modified") if c in fields]
+        cols = [c for c in ("name", "source", "items", "extra_items", "deleted", "created", "modified") if c in fields]
         sql = "UPDATE tags SET {} WHERE id = ?".format(", ".join(f"{c} = ?" for c in cols))
         with closing(self._connect()) as con:
             con.execute(sql, [fields[c] for c in cols] + [tag_id])
