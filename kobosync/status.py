@@ -27,13 +27,14 @@ def set_status(db: Database, book: Dict[str, Any], status: str, when: Optional[f
             times_started_reading=0, last_time_started_reading=None,
             progress_percent=None, content_source_progress_percent=None,
             location_value=None, location_type=None, location_source=None,
-            bookmark_last_modified=ts)
+            bookmark_last_modified=ts, read_at=ts, read_device=None)
     else:
         fields["times_started_reading"] = max(state["times_started_reading"] or 0, 1)
         if not state["last_time_started_reading"]:
             fields["last_time_started_reading"] = ts
         if status == "Finished":
-            fields.update(progress_percent=100, content_source_progress_percent=100, bookmark_last_modified=ts)
+            fields.update(progress_percent=100, content_source_progress_percent=100, bookmark_last_modified=ts,
+                          read_at=ts, read_device=None)
     db.update_state(book["id"], **fields)
     db.add_reading_event(book["id"], "web", min(when, ts) if when else ts, status,
                          fields.get("progress_percent", state["progress_percent"]),

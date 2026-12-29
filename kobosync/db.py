@@ -105,7 +105,7 @@ STATE_COLUMNS = (
     "times_started_reading", "last_time_started_reading", "statistics_last_modified",
     "spent_reading_minutes", "remaining_time_minutes", "bookmark_last_modified",
     "progress_percent", "content_source_progress_percent", "location_value",
-    "location_type", "location_source",
+    "location_type", "location_source", "read_at", "read_device",
 )
 
 
@@ -142,6 +142,10 @@ class Database:
         ("books", "start_value", "TEXT"),
         # Books added on a device to a folder collection, on top of the folder's.
         ("tags", "extra_items", "TEXT NOT NULL DEFAULT '[]'"),
+        # When the stored position was read, by the clock of the device that
+        # reported it (last_modified is when the report came in), and which one.
+        ("reading_states", "read_at", "REAL"),
+        ("reading_states", "read_device", "TEXT"),
     )
 
     def init_schema(self) -> None:

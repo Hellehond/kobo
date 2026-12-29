@@ -332,6 +332,26 @@ def library_metadata(book_uuid):
     return jsonify([book_metadata(book)])
 
 
+def reported_read_at(incoming: Dict[str, Any], ts: float) -> float:
+    """When the reported position or status changed on the device, at most ``ts``."""
+    sections = [incoming.get("CurrentBookmark") or {}, incoming.get("StatusInfo") or {}]
+    times = [parse_kobo_timestamp(s.get("LastModified")) for s in sections]
+    known = [t for t in times if t is not None]
+    read_at = max(known) if known else parse_kobo_timestamp(incoming.get("LastModified"))
+    return ts if read_at is None else min(read_at, ts)
+
+
+def is_outdated(state: Dict[str, Any], read_at: float, device: Optional[str]) -> bool:
+    """Whether another device reported something read later than ``read_at``.
+
+    Reports of one device are taken in the order they arrive, so that a clock
+    that was set back does not shut it out.
+    """
+    if state["read_at"] is None or (device and device == state["read_device"]):
+        return False
+    return read_at < state["read_at"]
+
+
 @bp.route("/v1/library/<book_uuid>/state", methods=["GET", "PUT"])
 def library_state(book_uuid):
     c = ctx()
@@ -351,7 +371,18 @@ def library_state(book_uuid):
     result: Dict[str, Any] = {"EntitlementId": book["uuid"]}
 
     bookmark = incoming.get("CurrentBookmark")
-    if bookmark:
+    status_info = incoming.get("StatusInfo")
+    device = request.headers.get("X-Kobo-DeviceId")
+    previous = c.db.get_or_create_state(book["id"])
+    read_at = reported_read_at(incoming, ts)
+    # An outdated position and status are dropped but acknowledged, or the
+    # device would keep sending them.  Because last_modified does change, the
+    # newer position goes out again with the next sync.
+    outdated = bool(bookmark or status_info) and is_outdated(previous, read_at, device)
+    if (bookmark or status_info) and not outdated:
+        fields.update(read_at=read_at, read_device=device)
+
+    if bookmark and not outdated:
         location = bookmark.get("Location") or {}
         fields.update(
             progress_percent=bookmark.get("ProgressPercent"),
@@ -361,6 +392,7 @@ def library_state(book_uuid):
             location_source=location.get("Source"),
             bookmark_last_modified=ts,
         )
+    if bookmark:
         result["CurrentBookmarkResult"] = {"Result": "Success"}
 
     statistics = incoming.get("Statistics")
@@ -372,8 +404,7 @@ def library_state(book_uuid):
         )
         result["StatisticsResult"] = {"Result": "Success"}
 
-    status_info = incoming.get("StatusInfo")
-    if status_info:
+    if status_info and not outdated:
         status = status_info.get("Status")
         if status in READ_STATUSES:
             fields["status"] = status
@@ -382,19 +413,24 @@ def library_state(book_uuid):
         if started:
             fields["last_time_started_reading"] = started
         fields["status_last_modified"] = ts
+    if status_info:
         result["StatusInfoResult"] = {"Result": "Success"}
 
-    previous = c.db.get_or_create_state(book["id"])
     last = c.db.last_event(book["id"])
     spent = fields.get("spent_reading_minutes") if statistics else None
     added = stats.minutes_added(previous["spent_reading_minutes"], spent,
                                 ts - last["ts"] if last else None) if statistics else 0
     c.db.update_state(book["id"], **fields)
-    c.db.add_reading_event(book["id"], request.headers.get("X-Kobo-DeviceId"), ts,
+    c.db.add_reading_event(book["id"], device, ts,
                            fields.get("status") or previous["status"],
                            fields.get("progress_percent", previous["progress_percent"]), spent, added)
+    if outdated:
+        log.info("Position of '%s' from device %s ignored: read at %s, but device %s read on at %s", book["title"],
+                 device or "?", to_kobo_timestamp(read_at), previous["read_device"] or "?",
+                 to_kobo_timestamp(previous["read_at"]))
+        return jsonify({"RequestResult": "Success", "UpdateResults": [result]})
     log.info("Reading state for '%s' from device %s: %s %s%% at %s#%s (%s)", book["title"],
-             request.headers.get("X-Kobo-DeviceId", "?"), fields.get("status", ""),
+             device or "?", fields.get("status", ""),
              fields.get("progress_percent", ""), fields.get("location_source"),
              fields.get("location_value"), fields.get("location_type"))
     return jsonify({"RequestResult": "Success", "UpdateResults": [result]})

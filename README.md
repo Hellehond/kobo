@@ -90,7 +90,8 @@ Het lange stuk na `/kobo/` is je persoonlijke token. Het staat ook in `data/toke
 
 Je eigen boeken verschijnen nu in je bibliotheek. Lees een stuk op het ene toestel,
 synchroniseer, en synchroniseer daarna het andere toestel. Dat opent het boek op
-dezelfde plek.
+dezelfde plek. Was een toestel een tijd offline, dan telt de positie die je het laatst hebt
+gelezen, niet de positie die het laatst binnenkwam.
 
 Let op: als je het toestel ooit uitlogt of terugzet naar de fabrieksinstellingen,
 moet je stap 3 opnieuw doen.
